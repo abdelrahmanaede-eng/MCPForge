@@ -5,12 +5,9 @@ import type {
 } from '../../lib/types';
 import { getRateLimitMode } from '../rate-limit';
 import { type AIProvider } from './providers/base-provider';
-import { DEFAULT_GEMINI_MODEL, GeminiProvider } from './providers/gemini-provider';
-import { DEFAULT_GROQ_MODEL, GroqProvider } from './providers/groq-provider';
-import {
-  DEFAULT_OPENROUTER_MODEL,
-  OpenRouterProvider,
-} from './providers/openrouter-provider';
+import { GeminiProvider } from './providers/gemini-provider';
+import { GroqProvider } from './providers/groq-provider';
+import { OpenRouterProvider } from './providers/openrouter-provider';
 
 export function getPlatformProviderStatus(): ProvidersStatusResponse {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -22,21 +19,21 @@ export function getPlatformProviderStatus(): ProvidersStatusResponse {
       id: 'gemini',
       label: 'Google Gemini',
       configured: Boolean(geminiKey),
-      model: process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL,
+      model: '',
       mode: geminiKey ? 'platform' : 'byok_only',
     },
     {
       id: 'groq',
       label: 'Groq',
       configured: Boolean(groqKey),
-      model: process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL,
+      model: '',
       mode: groqKey ? 'platform' : 'byok_only',
     },
     {
       id: 'openrouter',
       label: 'OpenRouter',
       configured: Boolean(openrouterKey),
-      model: process.env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL,
+      model: '',
       mode: openrouterKey ? 'platform' : 'byok_only',
     },
   ];

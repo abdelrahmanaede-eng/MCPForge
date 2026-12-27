@@ -28,21 +28,21 @@ const PROVIDER_META: Array<{
   {
     id: 'gemini',
     label: 'Google Gemini',
-    keyPlaceholder: 'AIza...',
+    keyPlaceholder: '••••••••••••',
     defaultModel: 'gemini-helium',
     docsUrl: 'https://aistudio.google.com/apikey',
   },
   {
     id: 'groq',
     label: 'Groq',
-    keyPlaceholder: 'gsk_...',
+    keyPlaceholder: '••••••••••••',
     defaultModel: 'llama-3.3-70b-versatile',
     docsUrl: 'https://console.groq.com/keys',
   },
   {
     id: 'openrouter',
     label: 'OpenRouter',
-    keyPlaceholder: 'sk-or-...',
+    keyPlaceholder: '••••••••••••',
     defaultModel: 'openai/gpt-4o-mini',
     docsUrl: 'https://openrouter.ai/keys',
   },
@@ -57,7 +57,6 @@ export function ConfigurationView({
   t,
   byokConfig,
   onChangeByokConfig,
-  providerStatus,
   onClearKeys,
   onNotify,
 }: ConfigurationViewProps) {
@@ -259,9 +258,6 @@ export function ConfigurationView({
         {PROVIDER_META.map((meta, i) => {
           const entry = byokConfig.keys[meta.id];
           const hasUserKey = entry.apiKey.trim().length > 0;
-          const serverConfigured = Boolean(
-            providerStatus?.providers.find((p) => p.id === meta.id)?.configured
-          );
           const testState = testStates[meta.id];
 
           return (
@@ -286,16 +282,10 @@ export function ConfigurationView({
                     className={
                       hasUserKey
                         ? 'font-medium text-emerald-700 dark:text-emerald-400'
-                        : serverConfigured && !byokConfig.useOnlyOwnKeys
-                          ? 'text-slate-600 dark:text-slate-300'
-                          : 'text-slate-500 dark:text-slate-400'
+                        : 'text-slate-500 dark:text-slate-400'
                     }
                   >
-                    {hasUserKey
-                      ? t.config.userKeyActive
-                      : serverConfigured && !byokConfig.useOnlyOwnKeys
-                        ? t.config.platformFallback
-                        : t.config.notConfigured}
+                    {hasUserKey ? t.config.userKeyActive : t.config.notConfigured}
                   </span>
                   <a
                     href={meta.docsUrl}

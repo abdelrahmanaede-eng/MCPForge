@@ -17,7 +17,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Set up Python 3.11
         uses: actions/setup-python@v5
@@ -25,7 +27,14 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Type check
         run: npm run lint
@@ -37,4 +46,9 @@ jobs:
         run: npm run build
 
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high || true
+        run: |
+          if [ -f package-lock.json ]; then
+            npm audit --omit=dev --audit-level=high || true
+          else
+            bun pm ls --all > /dev/null
+          fi

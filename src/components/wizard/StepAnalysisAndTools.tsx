@@ -61,12 +61,9 @@ export function StepProvider({
 
   const getConcreteStatus = (id: ConcreteAIProviderId) => {
     if (byokConfig.keys[id].apiKey.trim().length > 0) return t.wizard.provider.statusYourKey;
-    if (!byokConfig.useOnlyOwnKeys && providerStatus?.providers.find((p) => p.id === id)?.configured) {
-      return t.wizard.provider.statusPlatform;
-    }
     return byokConfig.useOnlyOwnKeys
       ? t.wizard.provider.statusAddConfig
-      : t.wizard.provider.statusByokReq;
+      : t.wizard.provider.statusPlatform;
   };
 
   const providerList: Array<{

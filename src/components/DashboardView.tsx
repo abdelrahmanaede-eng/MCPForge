@@ -402,59 +402,22 @@ export function DashboardView({
             {t.dashboard.providersHint}
           </p>
           <div className="mt-4 divide-y divide-slate-200 dark:divide-slate-800">
-            {(
-              providerStatus?.providers || [
-                {
-                  id: 'gemini',
-                  label: 'Google Gemini',
-                  configured: false,
-                  model: 'gemini-helium',
-                  mode: 'byok_only' as const,
-                },
-                {
-                  id: 'groq',
-                  label: 'Groq',
-                  configured: false,
-                  model: 'llama-3.3-70b-versatile',
-                  mode: 'byok_only' as const,
-                },
-                {
-                  id: 'openrouter',
-                  label: 'OpenRouter',
-                  configured: false,
-                  model: 'openai/gpt-4o-mini',
-                  mode: 'byok_only' as const,
-                },
-              ]
-            ).map((p) => (
+            {[
+              { id: 'gemini', label: 'Google Gemini' },
+              { id: 'groq', label: 'Groq' },
+              { id: 'openrouter', label: 'OpenRouter' },
+            ].map((p) => (
               <div key={p.id} className="flex items-center justify-between gap-2 py-3 text-sm">
-                <div className="min-w-0">
-                  <span className="font-medium text-slate-900 dark:text-white">{p.label}</span>
-                  <span dir="ltr" className="ms-2 font-mono text-xs text-slate-500 dark:text-slate-400">
-                    {p.model}
-                  </span>
-                </div>
-                <span
-                  className={`text-xs font-medium whitespace-nowrap ${
-                    p.configured
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {p.configured ? t.dashboard.platformConfigured : t.dashboard.byokOrDeterministic}
+                <span className="font-medium text-slate-900 dark:text-white">{p.label}</span>
+                <span className="text-xs font-medium text-slate-500 whitespace-nowrap dark:text-slate-400">
+                  {t.dashboard.byokOrDeterministic}
                 </span>
               </div>
             ))}
           </div>
-          {providerStatus && (
+          {providerStatus?.adminPasscodeRequired && (
             <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-              {t.dashboard.rateLimiterPrefix}{' '}
-              {providerStatus.rateLimitMode === 'external'
-                ? t.dashboard.rateLimiterExternal
-                : t.dashboard.rateLimiterMemory}
-              {providerStatus.adminPasscodeRequired
-                ? ` · ${t.dashboard.passcodeProtected}`
-                : ''}
+              {t.dashboard.passcodeProtected}
             </p>
           )}
         </div>
