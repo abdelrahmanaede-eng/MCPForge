@@ -108,8 +108,8 @@ export class OpenRouterProvider implements AIProvider {
     return withBoundedRetry(async (attempt) => {
       const suffix =
         attempt === 1
-          ? '\nReturn JSON with keys: summary, endpointGroups, riskNotes, warnings.'
-          : '\nIMPORTANT: Return strictly valid JSON with keys summary (string), endpointGroups (array), riskNotes (string[]), warnings (string[]).';
+          ? '\nReturn ONLY a JSON object with exact shape: {"summary": string, "endpointGroups": [{"name": string, "description": string, "endpointIds": string[]}], "riskNotes": string[], "warnings": string[]}.'
+          : '\nIMPORTANT: Return strictly valid JSON with EXACT keys: summary (string), endpointGroups (array of {name, description, endpointIds}), riskNotes (string[]), warnings (string[]).';
       const content = await this.chatCompletion(
         API_ANALYSIS_SYSTEM_INSTRUCTION,
         buildApiAnalysisPrompt(spec) + suffix,
@@ -144,8 +144,8 @@ export class OpenRouterProvider implements AIProvider {
     return withBoundedRetry(async (attempt) => {
       const suffix =
         attempt === 1
-          ? '\nReturn JSON with keys: suggestions (array), groupedOperations (array).'
-          : '\nIMPORTANT: Return strictly valid JSON matching the exact suggestion keys.';
+          ? '\nReturn ONLY a JSON object with exact shape: {"suggestions": [{"endpointId": string, "suggestedName": string, "suggestedDescription": string, "group": string, "recommendedEnabled": boolean, "riskAssessment": "read_only"|"write"|"destructive"|"requires_review", "rationale": string}], "groupedOperations": [{"name": string, "description": string, "endpointIds": string[], "rationale": string, "safeToGenerate": boolean}]}.'
+          : '\nIMPORTANT: Return strictly valid JSON matching the exact suggestion keys: endpointId, suggestedName, suggestedDescription, group, recommendedEnabled, riskAssessment, rationale.';
       const content = await this.chatCompletion(
         TOOL_DESIGN_SYSTEM_INSTRUCTION,
         buildToolDesignPrompt(apiName, endpoints) + suffix,

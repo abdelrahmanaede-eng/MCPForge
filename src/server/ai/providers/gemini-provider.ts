@@ -30,7 +30,7 @@ import {
   type AIProvider,
 } from './base-provider';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 function mapGeminiError(err: unknown): AIProviderError {
   if (err instanceof AIProviderError) return err;

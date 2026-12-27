@@ -215,7 +215,7 @@ export async function runRoutedAnalysis(
       const allSuggestions = [];
       const allGrouped = [];
 
-      for (const chunk of chunks.slice(0, 5)) {
+      for (const chunk of chunks) {
         const design = await provider.designTools(spec.title, chunk);
         allSuggestions.push(...design.suggestions);
         allGrouped.push(...design.groupedOperations);

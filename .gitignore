@@ -13,3 +13,5 @@ __pycache__/
 coverage/
 tmp/
 *.zip
+.vercel
+.env*

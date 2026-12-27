@@ -621,15 +621,15 @@ function renderGeneratedToolsPy(tools: ToolDefinition[]): string {
 
     const pathDictEntries = t.parameters
       .filter((p) => p.location === 'path')
-      .map((p) => `                ${pyStr(originalKeyFromPath(path, p.name))}: ${p.name},`);
+      .map((p) => `                ${pyStr(p.originalName || originalKeyFromPath(path, p.name))}: ${p.name},`);
 
     const queryDictEntries = t.parameters
       .filter((p) => p.location === 'query')
-      .map((p) => `                ${pyStr(p.name)}: ${p.name},`);
+      .map((p) => `                ${pyStr(p.originalName || p.name)}: ${p.name},`);
 
     const headerDictEntries = t.parameters
       .filter((p) => p.location === 'header')
-      .map((p) => `                ${pyStr(p.name)}: ${p.name},`);
+      .map((p) => `                ${pyStr(p.originalName || p.name)}: ${p.name},`);
 
     const bodyParams = t.parameters.filter((p) => p.location === 'body');
 
@@ -669,7 +669,7 @@ function renderGeneratedToolsPy(tools: ToolDefinition[]): string {
       lines.push('            json_body: dict[str, Any] | None = {');
       lines.push('                k: v for k, v in {');
       for (const bp of bodyParams) {
-        lines.push(`                    ${pyStr(bp.name)}: ${bp.name},`);
+        lines.push(`                    ${pyStr(bp.originalName || bp.name)}: ${bp.name},`);
       }
       lines.push('                }.items() if v is not None');
       lines.push('            }');

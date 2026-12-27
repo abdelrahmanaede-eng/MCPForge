@@ -39,6 +39,7 @@ function buildToolParameters(endpoint: NormalizedEndpoint): ToolParameterSpec[] 
     const enumVals = Array.isArray(p.schema?.enum) ? p.schema.enum : undefined;
     params.push({
       name: claimName(p.name, p.in),
+      originalName: p.name,
       location: p.in,
       type: mapJsonType(rawType),
       required: p.in === 'path' ? true : p.required,
@@ -71,6 +72,7 @@ function buildToolParameters(endpoint: NormalizedEndpoint): ToolParameterSpec[] 
         const enumVals = Array.isArray(cleanSchema.enum) ? cleanSchema.enum : undefined;
         params.push({
           name: claimName(propName, 'body'),
+          originalName: propName,
           location: 'body',
           type: pType,
           required: requiredSet.has(propName),

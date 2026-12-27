@@ -1,4 +1,6 @@
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 const MAX_FETCH_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -70,11 +72,17 @@ function isBlockedHostname(hostname: string): boolean {
   return false;
 }
 
-export async function assertSafeRemoteUrl(
+export interface SafeRemoteTarget {
+  url: URL;
+  pinnedAddress: string;
+  pinnedFamily: 4 | 6;
+}
+
+export async function resolveSafeRemoteTarget(
   rawUrl: string,
   lookupFn: (hostname: string) => Promise<Array<{ address: string }>> = (host) =>
     dns.lookup(host, { all: true, verbatim: true })
-): Promise<URL> {
+): Promise<SafeRemoteTarget> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
@@ -95,11 +103,16 @@ export async function assertSafeRemoteUrl(
     throw new Error('Access to local, internal, or reserved hostnames is blocked.');
   }
 
-  if (net.isIP(host)) {
+  const ipVersion = net.isIP(host);
+  if (ipVersion === 4 || ipVersion === 6) {
     if (isBlockedIpAddress(host)) {
       throw new Error('Access to private, loopback, or link-local IP addresses is blocked.');
     }
-    return parsed;
+    return {
+      url: parsed,
+      pinnedAddress: host,
+      pinnedFamily: ipVersion,
+    };
   }
 
   let records: Array<{ address: string }>;
@@ -121,7 +134,132 @@ export async function assertSafeRemoteUrl(
     }
   }
 
-  return parsed;
+  const primaryAddress = records[0].address;
+  const primaryFamily = net.isIP(primaryAddress) === 6 ? 6 : 4;
+  return {
+    url: parsed,
+    pinnedAddress: primaryAddress,
+    pinnedFamily: primaryFamily,
+  };
+}
+
+export async function assertSafeRemoteUrl(
+  rawUrl: string,
+  lookupFn: (hostname: string) => Promise<Array<{ address: string }>> = (host) =>
+    dns.lookup(host, { all: true, verbatim: true })
+): Promise<URL> {
+  const target = await resolveSafeRemoteTarget(rawUrl, lookupFn);
+  return target.url;
+}
+
+interface PinnedResponse {
+  statusCode: number;
+  statusMessage: string;
+  headers: http.IncomingHttpHeaders;
+  body: string;
+}
+
+/**
+ * Performs an HTTP(S) GET request pinned directly to the already-validated IP
+ * address while preserving the original Host header and TLS SNI / hostname
+ * verification. Prevents DNS rebinding between validation and socket connect.
+ */
+function requestPinnedUrl(target: SafeRemoteTarget): Promise<PinnedResponse> {
+  return new Promise((resolve, reject) => {
+    const isHttps = target.url.protocol === 'https:';
+    const hostname = target.url.hostname.replace(/^\[|\]$/g, '');
+    const port = target.url.port ? Number(target.url.port) : isHttps ? 443 : 80;
+    const path = `${target.url.pathname}${target.url.search}`;
+
+    const pinnedLookup = (
+      _hostname: string,
+      opts: unknown,
+      cb: (err: NodeJS.ErrnoException | null, address: string | Array<{ address: string; family: number }>, family?: number) => void
+    ) => {
+      if (typeof opts === 'object' && opts !== null && (opts as { all?: boolean }).all) {
+        cb(null, [{ address: target.pinnedAddress, family: target.pinnedFamily }]);
+        return;
+      }
+      cb(null, target.pinnedAddress, target.pinnedFamily);
+    };
+
+    const requestOptions: https.RequestOptions = {
+      protocol: target.url.protocol,
+      hostname,
+      port,
+      path,
+      method: 'GET',
+      timeout: FETCH_TIMEOUT_MS,
+      headers: {
+        Host: target.url.host,
+        Accept: 'application/json, application/yaml, text/yaml, text/plain, */*',
+        'User-Agent': 'MCPForge-SpecImporter/1.0',
+      },
+      lookup: pinnedLookup as https.RequestOptions['lookup'],
+      ...(isHttps ? { servername: hostname, rejectUnauthorized: true } : {}),
+    };
+
+    const transport = isHttps ? https : http;
+    const req = transport.request(requestOptions, (res) => {
+      const statusCode = res.statusCode ?? 0;
+      const statusMessage = res.statusMessage ?? '';
+      const headers = res.headers;
+
+      if (statusCode >= 300 && statusCode < 400) {
+        res.resume();
+        resolve({ statusCode, statusMessage, headers, body: '' });
+        return;
+      }
+
+      const contentLength = Number(headers['content-length'] || '0');
+      if (contentLength > MAX_FETCH_BYTES) {
+        res.destroy();
+        reject(new Error('Remote specification exceeds the 5 MB size limit.'));
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+
+      res.on('data', (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.byteLength;
+        if (totalBytes > MAX_FETCH_BYTES) {
+          res.destroy();
+          reject(new Error('Remote specification exceeds the 5 MB size limit.'));
+          return;
+        }
+        chunks.push(buf);
+      });
+
+      res.on('end', () => {
+        resolve({
+          statusCode,
+          statusMessage,
+          headers,
+          body: Buffer.concat(chunks).toString('utf8'),
+        });
+      });
+
+      res.on('error', (err) => {
+        reject(new Error(`Failed to read specification response: ${err.message}`));
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('TIMEOUT'));
+    });
+
+    req.on('error', (err) => {
+      if (err.message === 'TIMEOUT') {
+        reject(new Error('Timed out while fetching OpenAPI specification URL.'));
+        return;
+      }
+      reject(new Error(`Failed to fetch specification URL: ${err.message}`));
+    });
+
+    req.end();
+  });
 }
 
 export async function fetchOpenApiSpecSafely(
@@ -131,84 +269,38 @@ export async function fetchOpenApiSpecSafely(
   let hops = 0;
 
   while (hops <= MAX_REDIRECTS) {
-    const safeUrl = await assertSafeRemoteUrl(currentUrl);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    const target = await resolveSafeRemoteTarget(currentUrl);
+    const response = await requestPinnedUrl(target);
 
-    let response: Response;
-    try {
-      response = await fetch(safeUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/json, application/yaml, text/yaml, text/plain, */*',
-          'User-Agent': 'MCPForge-SpecImporter/1.0',
-        },
-      });
-    } catch (err) {
-      clearTimeout(timer);
-      if ((err as Error).name === 'AbortError') {
-        throw new Error('Timed out while fetching OpenAPI specification URL.');
-      }
-      throw new Error(`Failed to fetch specification URL: ${(err as Error).message}`);
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get('location');
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      const locationHeader = response.headers.location;
+      const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
       if (!location) {
         throw new Error('Upstream server returned a redirect without a Location header.');
       }
       if (hops >= MAX_REDIRECTS) {
         throw new Error('Too many redirects while fetching specification URL.');
       }
-      currentUrl = new URL(location, safeUrl).toString();
+      currentUrl = new URL(location, target.url).toString();
       hops++;
       continue;
     }
 
-    if (!response.ok) {
-      throw new Error(`Specification URL returned HTTP ${response.status} ${response.statusText}.`);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error(
+        `Specification URL returned HTTP ${response.statusCode} ${response.statusMessage}.`
+      );
     }
 
-    const contentLength = Number(response.headers.get('content-length') || '0');
-    if (contentLength > MAX_FETCH_BYTES) {
-      throw new Error('Remote specification exceeds the 5 MB size limit.');
-    }
+    const contentTypeHeader = response.headers['content-type'];
+    const contentType = Array.isArray(contentTypeHeader)
+      ? contentTypeHeader[0]
+      : contentTypeHeader || 'text/plain';
 
-    const reader = response.body?.getReader();
-    if (!reader) {
-      const text = await response.text();
-      if (Buffer.byteLength(text, 'utf8') > MAX_FETCH_BYTES) {
-        throw new Error('Remote specification exceeds the 5 MB size limit.');
-      }
-      return {
-        text,
-        finalUrl: safeUrl.toString(),
-        contentType: response.headers.get('content-type') || 'text/plain',
-      };
-    }
-
-    const chunks: Uint8Array[] = [];
-    let totalBytes = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_FETCH_BYTES) {
-        await reader.cancel();
-        throw new Error('Remote specification exceeds the 5 MB size limit.');
-      }
-      chunks.push(value);
-    }
-
-    const merged = Buffer.concat(chunks.map((c) => Buffer.from(c)));
     return {
-      text: merged.toString('utf8'),
-      finalUrl: safeUrl.toString(),
-      contentType: response.headers.get('content-type') || 'text/plain',
+      text: response.body,
+      finalUrl: target.url.toString(),
+      contentType,
     };
   }
 

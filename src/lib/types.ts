@@ -132,6 +132,7 @@ export interface ToolMapping {
 
 export interface ToolParameterSpec {
   name: string;
+  originalName?: string;
   location: 'path' | 'query' | 'body' | 'header';
   type: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array';
   required: boolean;
