@@ -864,12 +864,19 @@ function renderGeneratedToolsPy(tools) {
   ];
   for (const t of tools) {
     const m = t.mappings[0];
+    const isComposite = t.isGroupedOperation && t.mappings.length >= 2;
     lines.push("    {");
     lines.push(`        "name": ${pyStr(t.name)},`);
-    lines.push(`        "method": ${pyStr(m?.method || "GET")},`);
-    lines.push(`        "path": ${pyStr(m?.path || "/")},`);
+    lines.push(`        "method": ${pyStr(isComposite ? "COMPOSITE" : m?.method || "GET")},`);
+    lines.push(`        "path": ${pyStr(isComposite ? t.mappings.map((mp) => `${mp.method} ${mp.path}`).join(" -> ") : m?.path || "/")},`);
     lines.push(`        "risk_category": ${pyStr(t.riskCategory)},`);
     lines.push(`        "requires_auth": ${t.requiresAuth ? "True" : "False"},`);
+    lines.push(`        "is_grouped": ${isComposite ? "True" : "False"},`);
+    if (isComposite) {
+      lines.push(
+        `        "steps": [${t.mappings.map((mp) => `{"method": ${pyStr(mp.method)}, "path": ${pyStr(mp.path)}}`).join(", ")}],`
+      );
+    }
     lines.push(`        "description": ${pyStr(t.description.slice(0, 400))},`);
     lines.push("    },");
   }
@@ -886,6 +893,7 @@ function renderGeneratedToolsPy(tools) {
     const m = t.mappings[0];
     const method = m?.method || "GET";
     const path = m?.path || "/";
+    const isComposite = t.isGroupedOperation && t.mappings.length >= 2;
     const requiredParams = t.parameters.filter((p) => p.required);
     const optionalParams = t.parameters.filter((p) => !p.required);
     const orderedParams = [...requiredParams, ...optionalParams];
@@ -893,59 +901,87 @@ function renderGeneratedToolsPy(tools) {
       const typ = pyType(p);
       return p.required ? `${p.name}: ${typ}` : `${p.name}: ${typ} | None = None`;
     });
-    const pathDictEntries = t.parameters.filter((p) => p.location === "path").map((p) => `                ${pyStr(p.originalName || originalKeyFromPath(path, p.name))}: ${p.name},`);
-    const queryDictEntries = t.parameters.filter((p) => p.location === "query").map((p) => `                ${pyStr(p.originalName || p.name)}: ${p.name},`);
-    const headerDictEntries = t.parameters.filter((p) => p.location === "header").map((p) => `                ${pyStr(p.originalName || p.name)}: ${p.name},`);
-    const bodyParams = t.parameters.filter((p) => p.location === "body");
+    const emitRequestBlock = (stepMethod, stepPath, stepParams, indent, assignVar) => {
+      const pathEntries = stepParams.filter((p) => p.location === "path").map((p) => `${indent}        ${pyStr(p.originalName || originalKeyFromPath(stepPath, p.name))}: ${p.name},`);
+      const queryEntries = stepParams.filter((p) => p.location === "query").map((p) => `${indent}        ${pyStr(p.originalName || p.name)}: ${p.name},`);
+      const headerEntries = stepParams.filter((p) => p.location === "header").map((p) => `${indent}        ${pyStr(p.originalName || p.name)}: ${p.name},`);
+      const bodyParams = stepParams.filter((p) => p.location === "body");
+      if (pathEntries.length > 0) {
+        lines.push(`${indent}    path_params = {`);
+        lines.push(...pathEntries);
+        lines.push(`${indent}    }`);
+      } else {
+        lines.push(`${indent}    path_params: dict[str, Any] = {}`);
+      }
+      if (queryEntries.length > 0) {
+        lines.push(`${indent}    query_params = {`);
+        lines.push(...queryEntries);
+        lines.push(`${indent}    }`);
+      } else {
+        lines.push(`${indent}    query_params: dict[str, Any] = {}`);
+      }
+      if (headerEntries.length > 0) {
+        lines.push(`${indent}    header_params = {`);
+        lines.push(...headerEntries);
+        lines.push(`${indent}    }`);
+      } else {
+        lines.push(`${indent}    header_params: dict[str, Any] = {}`);
+      }
+      if (bodyParams.length === 1 && (bodyParams[0].originalName === "body" || bodyParams[0].name === "body") && bodyParams[0].type === "object") {
+        lines.push(`${indent}    json_body: dict[str, Any] | None = ${bodyParams[0].name}`);
+      } else if (bodyParams.length > 0) {
+        lines.push(`${indent}    json_body: dict[str, Any] | None = {`);
+        lines.push(`${indent}        k: v for k, v in {`);
+        for (const bp of bodyParams) {
+          lines.push(`${indent}            ${pyStr(bp.originalName || bp.name)}: ${bp.name},`);
+        }
+        lines.push(`${indent}        }.items() if v is not None`);
+        lines.push(`${indent}    }`);
+      } else {
+        lines.push(`${indent}    json_body = None`);
+      }
+      const callPrefix = assignVar ? `${assignVar} = ` : "return ";
+      lines.push(`${indent}    ${callPrefix}client.request(`);
+      lines.push(`${indent}        method=${pyStr(stepMethod)},`);
+      lines.push(`${indent}        path_template=${pyStr(stepPath)},`);
+      lines.push(`${indent}        path_params=path_params,`);
+      lines.push(`${indent}        query_params=query_params,`);
+      lines.push(`${indent}        header_params=header_params,`);
+      lines.push(`${indent}        json_body=json_body,`);
+      lines.push(`${indent}    )`);
+    };
     lines.push("");
     lines.push(`    @mcp.tool(name=${pyStr(t.name)}, description=${pyStr(t.description.slice(0, 600))})`);
     lines.push(`    def ${t.name}(${sigParts.join(", ")}) -> dict[str, Any]:`);
     lines.push(`        """${t.description.replace(/"""/g, '\\"\\"\\"').replace(/\n/g, " ")}"""`);
-    lines.push("        try:");
-    if (pathDictEntries.length > 0) {
-      lines.push("            path_params = {");
-      lines.push(...pathDictEntries);
-      lines.push("            }");
-    } else {
-      lines.push("            path_params: dict[str, Any] = {}");
-    }
-    if (queryDictEntries.length > 0) {
-      lines.push("            query_params = {");
-      lines.push(...queryDictEntries);
-      lines.push("            }");
-    } else {
-      lines.push("            query_params: dict[str, Any] = {}");
-    }
-    if (headerDictEntries.length > 0) {
-      lines.push("            header_params = {");
-      lines.push(...headerDictEntries);
-      lines.push("            }");
-    } else {
-      lines.push("            header_params: dict[str, Any] = {}");
-    }
-    if (bodyParams.length === 1 && bodyParams[0].name === "body" && bodyParams[0].type === "object") {
-      lines.push("            json_body: dict[str, Any] | None = body");
-    } else if (bodyParams.length > 0) {
-      lines.push("            json_body: dict[str, Any] | None = {");
-      lines.push("                k: v for k, v in {");
-      for (const bp of bodyParams) {
-        lines.push(`                    ${pyStr(bp.originalName || bp.name)}: ${bp.name},`);
+    if (isComposite) {
+      lines.push("        step_results: list[dict[str, Any]] = []");
+      for (let si = 0; si < t.mappings.length; si++) {
+        const step = t.mappings[si];
+        const stepParams = t.parameters.filter((p) => p.endpointId === step.endpointId);
+        lines.push("        try:");
+        emitRequestBlock(step.method, step.path, stepParams, "        ", `step_${si + 1}_res`);
+        lines.push(`            step_results.append({`);
+        lines.push(`                "step": ${si + 1},`);
+        lines.push(`                "operation": ${pyStr(`${step.method} ${step.path}`)},`);
+        lines.push(`                "result": step_${si + 1}_res,`);
+        lines.push("            })");
+        lines.push("        except MCPServerError as exc:");
+        lines.push("            return {");
+        lines.push('                "ok": False,');
+        lines.push(`                "failed_step": ${si + 1},`);
+        lines.push(`                "operation": ${pyStr(`${step.method} ${step.path}`)},`);
+        lines.push('                "error": exc.to_user_message(),');
+        lines.push('                "completed_steps": step_results,');
+        lines.push("            }");
       }
-      lines.push("                }.items() if v is not None");
-      lines.push("            }");
+      lines.push(`        return {"ok": True, "tool": ${pyStr(t.name)}, "steps": step_results}`);
     } else {
-      lines.push("            json_body = None");
+      lines.push("        try:");
+      emitRequestBlock(method, path, t.parameters, "        ");
+      lines.push("        except MCPServerError as exc:");
+      lines.push('            return {"ok": False, "error": exc.to_user_message()}');
     }
-    lines.push("            return client.request(");
-    lines.push(`                method=${pyStr(method)},`);
-    lines.push(`                path_template=${pyStr(path)},`);
-    lines.push("                path_params=path_params,");
-    lines.push("                query_params=query_params,");
-    lines.push("                header_params=header_params,");
-    lines.push("                json_body=json_body,");
-    lines.push("            )");
-    lines.push("        except MCPServerError as exc:");
-    lines.push('            return {"ok": False, "error": exc.to_user_message()}');
   }
   return lines.join("\n") + "\n";
 }

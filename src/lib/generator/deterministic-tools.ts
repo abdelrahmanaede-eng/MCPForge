@@ -40,6 +40,7 @@ function buildToolParameters(endpoint: NormalizedEndpoint): ToolParameterSpec[] 
     params.push({
       name: claimName(p.name, p.in),
       originalName: p.name,
+      endpointId: endpoint.id,
       location: p.in,
       type: mapJsonType(rawType),
       required: p.in === 'path' ? true : p.required,
@@ -73,6 +74,7 @@ function buildToolParameters(endpoint: NormalizedEndpoint): ToolParameterSpec[] 
         params.push({
           name: claimName(propName, 'body'),
           originalName: propName,
+          endpointId: endpoint.id,
           location: 'body',
           type: pType,
           required: requiredSet.has(propName),
@@ -88,6 +90,8 @@ function buildToolParameters(endpoint: NormalizedEndpoint): ToolParameterSpec[] 
     } else {
       params.push({
         name: claimName('body', 'body'),
+        originalName: 'body',
+        endpointId: endpoint.id,
         location: 'body',
         type: 'object',
         required: endpoint.requestBody.required,
@@ -197,7 +201,7 @@ export function applyAISuggestionsToTools(
   );
   const usedNames = new Set<string>();
 
-  return baseTools.map((tool) => {
+  const singleTools: ToolDefinition[] = baseTools.map((tool): ToolDefinition => {
     const primaryEndpointId = tool.mappings[0]?.endpointId;
     const suggestion = primaryEndpointId ? suggestionMap.get(primaryEndpointId) : undefined;
     if (!suggestion) {
@@ -251,4 +255,108 @@ export function applyAISuggestionsToTools(
       notes: suggestion.rationale,
     };
   });
+
+  // Build real multi-endpoint composite tools from AI groupedOperations.
+  // Always start disabled & pending explicit human mapping review.
+  const toolByEndpointId = new Map<string, ToolDefinition>();
+  for (const t of baseTools) {
+    const epId = t.mappings[0]?.endpointId;
+    if (epId && !toolByEndpointId.has(epId)) {
+      toolByEndpointId.set(epId, t);
+    }
+  }
+
+  const riskRank: Record<ToolDefinition['riskCategory'], number> = {
+    read_only: 0,
+    requires_review: 1,
+    write: 2,
+    destructive: 3,
+  };
+
+  const compositeTools: ToolDefinition[] = [];
+  for (let gi = 0; gi < (analysis.groupedOperations || []).length; gi++) {
+    const groupOp = analysis.groupedOperations[gi];
+    const uniqueEpIds = Array.from(new Set(groupOp.endpointIds || []));
+    const matchedTools = uniqueEpIds
+      .map((id) => toolByEndpointId.get(id))
+      .filter((t): t is ToolDefinition => Boolean(t));
+
+    if (matchedTools.length < 2) continue;
+
+    let compName = toSnakeCaseIdentifier(groupOp.name, `composite_workflow_${gi + 1}`);
+    if (usedNames.has(compName)) {
+      let c = 2;
+      while (usedNames.has(`${compName}_${c}`)) c++;
+      compName = `${compName}_${c}`;
+    }
+    usedNames.add(compName);
+
+    const mappings = matchedTools.map((mt) => mt.mappings[0]).filter(Boolean);
+    const combinedParams: ToolParameterSpec[] = [];
+    const usedParamNames = new Set<string>();
+
+    for (let si = 0; si < matchedTools.length; si++) {
+      const mt = matchedTools[si];
+      const epId = mt.mappings[0]?.endpointId;
+      for (const p of mt.parameters) {
+        let paramName = p.name;
+        if (usedParamNames.has(paramName)) {
+          paramName = toSnakeCaseIdentifier(`step_${si + 1}_${p.name}`, `${p.name}_${si + 1}`);
+        }
+        let suffix = 2;
+        while (usedParamNames.has(paramName)) {
+          paramName = `${paramName}_${suffix++}`;
+        }
+        usedParamNames.add(paramName);
+        combinedParams.push({
+          ...p,
+          name: paramName,
+          originalName: p.originalName || p.name,
+          endpointId: p.endpointId || epId,
+        });
+      }
+    }
+
+    const combinedRisk = matchedTools.reduce<ToolDefinition['riskCategory']>(
+      (worst, mt) => (riskRank[mt.riskCategory] > riskRank[worst] ? mt.riskCategory : worst),
+      'read_only'
+    );
+    const combinedRiskReasons = Array.from(
+      new Set(matchedTools.flatMap((mt) => mt.riskReasons || []))
+    );
+    const warningPrefix =
+      combinedRisk === 'destructive'
+        ? 'WARNING: Includes destructive operation(s). '
+        : '';
+    const baseDesc =
+      groupOp.description?.trim() ||
+      `Composite workflow executing ${mappings.map((m) => `${m.method} ${m.path}`).join(' -> ')}.`;
+    const finalDesc =
+      warningPrefix && !baseDesc.toUpperCase().includes('WARNING')
+        ? `${warningPrefix}${baseDesc}`
+        : baseDesc;
+
+    compositeTools.push({
+      id: `tool_composite_${gi + 1}_${compName}`,
+      name: compName,
+      originalName: compName,
+      description: finalDesc,
+      originalDescription: finalDesc,
+      group: 'composite',
+      enabled: false,
+      riskCategory: combinedRisk,
+      riskReasons: combinedRiskReasons,
+      source: analysis.providerUsed === 'deterministic' ? 'deterministic' : 'ai',
+      reviewStatus: 'pending',
+      mappings,
+      parameters: combinedParams,
+      inputSchema: buildInputJsonSchema(combinedParams),
+      requiresAuth: matchedTools.some((mt) => mt.requiresAuth),
+      paginationSupported: matchedTools.some((mt) => mt.paginationSupported),
+      isGroupedOperation: true,
+      notes: groupOp.rationale || 'Suggested composite workflow — review each mapped step before enabling.',
+    });
+  }
+
+  return [...singleTools, ...compositeTools];
 }

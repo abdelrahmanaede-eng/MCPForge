@@ -619,8 +619,15 @@ export function StepToolReview({ t, tools, onChangeTools }: Step6Props) {
                       <span>{tool.enabled ? t.wizard.tools.enabled : t.wizard.tools.disabled}</span>
                     </label>
                     <span dir="ltr" className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                      {mapping?.method} {mapping?.path}
+                      {tool.isGroupedOperation && tool.mappings.length > 1
+                        ? tool.mappings.map((m) => `${m.method} ${m.path}`).join(' -> ')
+                        : `${mapping?.method} ${mapping?.path}`}
                     </span>
+                    {tool.isGroupedOperation && tool.mappings.length > 1 && (
+                      <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                        Composite ({tool.mappings.length})
+                      </span>
+                    )}
                     <span className="text-xs text-slate-400">·</span>
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       {t.wizard.tools.source} {tool.source}
